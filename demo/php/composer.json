@@ -1,0 +1,9 @@
+{
+  "require": {
+    "illuminate/bus": "^13.0",
+    "illuminate/queue": "^13.0",
+    "illuminate/redis": "^13.0",
+    "predis/predis": "^3.0",
+    "illuminate/database": "^13.0"
+  }
+}

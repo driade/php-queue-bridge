@@ -1,0 +1,37 @@
+name: Queue integration
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        laravel: ['12', '13']
+    env:
+      DEMO_LARAVEL_VERSION: ${{ matrix.laravel }}
+      DEMO_RUST_TOOLCHAIN: nightly-2026-12-01
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, mbstring
+          tools: composer:v2
+          coverage: none
+      - name: Install Redis and Rust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          rustup toolchain install "$DEMO_RUST_TOOLCHAIN" --profile minimal
+      - name: Run integration cases
+        run: bash demo/check.sh
