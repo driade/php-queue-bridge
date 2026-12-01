@@ -12,7 +12,7 @@ export DEMO_PHP_AUTOLOAD="$PWD/$php_dir/vendor/autoload.php"
 if [[ $# == 0 ]]; then
     composer --working-dir="$php_dir" install --no-interaction
     cargo "+${DEMO_RUST_TOOLCHAIN:-nightly}" build --locked --example worker
-    for test in translation expired delayed missing roundtrip wire legacy schema eloquent-collection concurrent; do
+    for test in translation expired delayed missing roundtrip wire legacy schema eloquent-collection concurrent replay consumer; do
         printf '\n--- %s ---\n' "$test"
         bash demo/check.sh "$test" --built
     done
@@ -20,7 +20,7 @@ if [[ $# == 0 ]]; then
 fi
 
 case "$1" in
-    translation|expired|delayed|missing|roundtrip|wire|legacy|schema|eloquent-collection|concurrent) test=$1 ;;
+    translation|expired|delayed|missing|roundtrip|wire|legacy|schema|eloquent-collection|concurrent|replay|consumer) test=$1 ;;
     *) echo "Unknown integration case: $1" >&2; exit 2 ;;
 esac
 

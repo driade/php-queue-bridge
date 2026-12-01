@@ -1,0 +1,10 @@
+[package]
+name = "queue-consumer-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+laravel = { package = "laravel-rust", version = "=0.1.4", default-features = false }
+laravel-php-queue = { path = "../bridge" }

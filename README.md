@@ -1,9 +1,13 @@
-# Jobs de Laravel PHP en Laravel Rust
+# laravel-php-queue
 
-Este prototipo permite que el `queue:work` oficial de Laravel Rust 0.1.4
-consuma directamente una cola Redis publicada por Laravel PHP. Trabaja sobre
-los mensajes existentes y conserva la reserva de Redis al confirmar o reintentar
-el job. El productor usa el dispatcher y el formato de Laravel PHP.
+Consume jobs nativos de Laravel PHP desde el `queue:work` oficial de
+Laravel Rust. El adaptador lee el payload de Redis, convierte las
+propiedades del job PHP a los tipos declarados en Rust y conserva la
+reserva original para confirmar o reintentar el mensaje.
+
+La versión candidata 0.1.0 está verificada con Laravel PHP 12.75.0,
+13.45.0 y Laravel Rust 0.1.4. La prueba cubre la conversión de datos,
+la restauración de Eloquent y el reenvío de mensajes rechazados.
 
 ```rust
 use laravel::queue::{Queueable, job};
@@ -34,10 +38,32 @@ Consulta [el worker de ejemplo](examples/worker.rs) para registrar `PhpRedis`
 como driver y configurar la conexión. La URL y el prefijo deben coincidir con
 los del productor PHP. Usa una cola Redis dedicada a los jobs migrados.
 
+## Usar el adaptador desde una aplicación Laravel Rust
+
+Añade el crate como dependencia local mientras el proyecto se distribuye
+desde un checkout:
+
+```toml
+[dependencies]
+laravel-php-queue = { path = "../laravel-php-queue" }
+```
+
+Registra `PhpRedis` con `app.queue().extend(...)` y añade una conexión
+`ConnectionConfig::custom(...)` que apunte al driver registrado. Usa la
+URL y el prefijo Redis del productor y declara la clase PHP con
+`#[php_job(class = "...")]` en tu handler Rust. Después arranca el
+`queue:work` de tu propia aplicación con el nombre de esa conexión.
+
+La [aplicación consumidora de prueba](demo/consumer/src/main.rs) muestra
+el registro completo y su propio comando de recuperación, que usa
+`PhpRedis::replay_rejected`. `bash demo/check.sh consumer` copia esa
+aplicación a un directorio temporal, la compila como proyecto independiente
+y comprueba los dos recorridos con jobs despachados por Laravel PHP.
+
 ## Prueba de extremo a extremo
 
-Requiere PHP compatible con el Illuminate del lockfile, la extensión SQLite, Composer, Redis y una toolchain Rust reciente
-(la prueba usa nightly). Ejecuta desde esta carpeta:
+Requiere PHP 8.4 con `pdo_sqlite`, Composer 2, Redis y Rust nightly.
+Ejecuta desde esta carpeta:
 
 ```sh
 bash demo/check.sh
@@ -59,6 +85,8 @@ Puedes ejecutar un caso por separado con `bash demo/check.sh <caso>`.
 | `schema` | Un worker Rust procesa dos versiones del mismo job PHP, incluidos campos ausentes, `null` explícito y aliases en conflicto. |
 | `eloquent-collection` | Restaura una colección en el orden de despacho, omite un modelo eliminado y carga una relación anidada con un alias de `morphMap`. |
 | `concurrent` | El segundo worker procesa otro job mientras Redis conserva la reserva del primero. El primer job se ejecuta una sola vez. |
+| `replay` | Reenvía un mensaje rechazado después de corregir el esquema y comprueba el efecto persistente del handler ante una entrega duplicada. |
+| `consumer` | Compila una aplicación Laravel Rust en otro directorio. La aplicación registra el driver, consume un job PHP y reenvía un rechazo desde su propio comando. |
 
 El [workflow de GitHub Actions](.github/workflows/integration.yml) ejecuta
 la suite en cada push y pull request con PHP 8.4 y la nightly de Rust del
@@ -67,12 +95,25 @@ Composer, uno por rama de Laravel PHP. Cada caso arranca su propio Redis.
 
 | Productor PHP | Versión de Illuminate verificada | Comando |
 |---|---|---|
-| Laravel 12 | 12.75.0 | \`DEMO_LARAVEL_VERSION=12 bash demo/check.sh\` |
-| Laravel 13 | 13.45.0 | \`DEMO_LARAVEL_VERSION=13 bash demo/check.sh\` |
+| Laravel 12 | 12.75.0 | `DEMO_LARAVEL_VERSION=12 bash demo/check.sh` |
+| Laravel 13 | 13.45.0 | `DEMO_LARAVEL_VERSION=13 bash demo/check.sh` |
 
-Los diez casos se ejecutan en ambas ramas. En particular, ambas versiones
+Los doce casos se ejecutan en ambas ramas. En particular, ambas versiones
 fijadas pueden serializar un alias de \`morphMap\` y la prueba lo exige.
 Por defecto, el script usa Laravel 13.
+
+## Verificar los paquetes distribuibles
+
+```sh
+DEMO_CONSUMER_PACKAGE=1 DEMO_LARAVEL_VERSION=12 bash demo/check.sh consumer
+DEMO_CONSUMER_PACKAGE=1 DEMO_LARAVEL_VERSION=13 bash demo/check.sh consumer
+```
+
+Cargo genera y verifica los dos archivos `.crate` en `target/package/`.
+El consumidor resuelve las versiones empaquetadas mediante un
+`[patch.crates-io]` temporal que apunta a sus archivos extraídos.
+Después ejecuta el consumo y el reenvío con Redis real. CI ejecuta esta
+variante en las dos ramas de Laravel PHP.
 
 ## Esquema de propiedades
 
@@ -152,6 +193,32 @@ backoff y el timeout. Los objetos con el formato heredado `Serializable`
 pueden declarar un conversor para `PhpValue::Custom` cuando el productor
 puede incluir sus bytes en el payload JSON.
 
+Usa una cola de Redis dedicada a los jobs que hayas migrado a Rust.
+El consumo tiene semántica de al menos una vez. Un job puede volver a
+ejecutarse si el worker cae después de aplicar su efecto y antes de
+confirmar la reserva.
+
 La conexión es de consumo. Los mensajes que no se pueden traducir se conservan
 en `queues:<nombre>:rust-rejected` y los fallos definitivos en
 `queues:<nombre>:rust-failed`, con el prefijo de Redis configurado.
+
+## Reenviar un mensaje rechazado
+
+Después de desplegar el esquema corregido, consulta la lista
+`<prefijo>queues:<cola>:rust-rejected` en Redis y toma el índice y el UUID
+del mensaje. La aplicación puede llamar a `PhpRedis::replay_rejected`.
+El worker de ejemplo expone esa operación con:
+
+```sh
+target/debug/examples/worker php-queue:replay miniaturas 0 <uuid>
+```
+
+El adaptador coteja el índice con el UUID y valida la traducción antes de
+mover el mensaje. Redis comprueba que la entrada no cambió y mueve su
+payload en una sola operación, conservando el UUID y los intentos.
+Los mensajes malformados que no tengan UUID requieren revisión manual.
+
+La idempotencia del efecto pertenece al handler. El ejemplo escribe el
+resultado en una tabla con clave única por UUID. La prueba vuelve a
+entregar el mismo mensaje y verifica que la base de datos conserva una
+sola fila.

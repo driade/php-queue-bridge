@@ -1,7 +1,7 @@
 use std::io;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use laravel::queue::{Driver, Failed, Reservation, ReservedJob};
+use laravel::queue::{Driver, Failed, JobId, Reservation, ReservedJob};
 use redis::{Script, aio::MultiplexedConnection};
 use serde_json::Value;
 
@@ -58,6 +58,20 @@ end
 return 1
 "#;
 
+const REPLAY_REJECTED: &str = r#"
+if redis.call('LINDEX', KEYS[1], ARGV[1]) ~= ARGV[2] then return 0 end
+for i = 2, 3 do
+    local kind = redis.call('TYPE', KEYS[i]).ok
+    if kind ~= 'none' and kind ~= 'list' then
+        return redis.error_reply('replay destination is not a list')
+    end
+end
+redis.call('RPUSH', KEYS[2], ARGV[2])
+redis.call('RPUSH', KEYS[3], 1)
+redis.call('LREM', KEYS[1], 1, ARGV[2])
+return 1
+"#;
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -80,6 +94,55 @@ impl PhpRedis {
             redis,
             prefix: prefix.into(),
         })
+    }
+
+    /// Requeue a rejected message after the running application's schema can read it.
+    ///
+    /// The caller selects the list index and UUID observed in the rejected queue.
+    /// The move returns false if that entry has disappeared or moved. The bytes,
+    /// dispatch time and attempt count are carried over from the rejected entry.
+    pub async fn replay_rejected(
+        &self,
+        queue: &str,
+        index: u32,
+        id: JobId,
+    ) -> laravel::Result<bool> {
+        let key = format!("{}queues:{queue}", self.prefix);
+        let rejected = format!("{key}:rust-rejected");
+        let mut redis = self.redis.clone();
+        let raw: Option<Vec<u8>> = redis::cmd("LINDEX")
+            .arg(&rejected)
+            .arg(index)
+            .query_async(&mut redis)
+            .await
+            .map_err(error)?;
+        let Some(raw) = raw else { return Ok(false) };
+        let payload = serde_json::from_slice::<Value>(&raw).map_err(error)?;
+        let actual_id = payload["uuid"]
+            .as_str()
+            .ok_or_else(|| error("rejected payload has no UUID"))?
+            .parse::<JobId>()
+            .map_err(error)?;
+        if actual_id != id {
+            return Ok(false);
+        }
+        let attempts = payload["attempts"]
+            .as_u64()
+            .and_then(|value| u32::try_from(value).ok());
+        if !matches!(attempts, Some(value) if value < u32::MAX) {
+            return Err(error("rejected payload has an invalid attempt count"));
+        }
+        super::translate(&payload, now()).map_err(error)?;
+
+        Script::new(REPLAY_REJECTED)
+            .key(rejected)
+            .key(&key)
+            .key(format!("{key}:notify"))
+            .arg(index)
+            .arg(raw)
+            .invoke_async(&mut redis)
+            .await
+            .map_err(error)
     }
 }
 

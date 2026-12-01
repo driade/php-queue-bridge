@@ -384,6 +384,71 @@ impl RestaurarColeccion {
     }
 }
 
+fn formato_recuperable(value: &laravel_php_queue::PhpValue) -> Result<serde_json::Value, String> {
+    if std::env::var_os("DEMO_REPLAY_SCHEMA_READY").is_none() {
+        return Err("versión del formato pendiente de habilitar".into());
+    }
+    u64::convert(value)
+}
+
+#[derive(laravel::queue::Queueable, FromPhpJob)]
+#[php_job(class = r"App\Jobs\ReprocesarMiniatura")]
+struct ReprocesarMiniatura {
+    #[php_job(with = formato_recuperable)]
+    imagen: u64,
+}
+
+#[job(tries = 4)]
+impl ReprocesarMiniatura {
+    async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
+        let written = laravel::db::table("demo_replay_effects")
+            .insert_or_ignore(laravel::db::values! {
+                uuid: attempt.id().to_string(),
+                imagen: self.imagen,
+            })
+            .await?;
+        println!(
+            "replay {} intento {} efectos nuevos {}",
+            attempt.id(),
+            attempt.number(),
+            written
+        );
+        Ok(())
+    }
+}
+
+async fn connect_php_redis() -> laravel::Result<PhpRedis> {
+    let url = std::env::var("PHP_REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".into());
+    let prefix = std::env::var("PHP_REDIS_PREFIX").unwrap_or_default();
+    PhpRedis::connect(&url, prefix).await
+}
+
+#[derive(clap::Parser)]
+#[command(name = "php-queue:replay")]
+struct ReplayRejected {
+    queue: String,
+    index: u32,
+    uuid: laravel::queue::JobId,
+}
+
+#[laravel::console::command]
+impl ReplayRejected {
+    async fn handle(self) -> laravel::Result<()> {
+        if !connect_php_redis()
+            .await?
+            .replay_rejected(&self.queue, self.index, self.uuid)
+            .await?
+        {
+            return Err(laravel::Error::new(
+                409u16,
+                io::Error::other("la entrada rechazada cambió o desapareció"),
+            ));
+        }
+        println!("reenviado {}", self.uuid);
+        Ok(())
+    }
+}
+
 fn main() -> ExitCode {
     laravel::Application::configure()
         .with_config(|config, env| {
@@ -402,12 +467,10 @@ fn main() -> ExitCode {
             }
         })
         .with_services(|app| {
-            app.queue().extend("php-redis", |_, _| async {
-                let url = std::env::var("PHP_REDIS_URL")
-                    .unwrap_or_else(|_| "redis://127.0.0.1:6379".into());
-                let prefix = std::env::var("PHP_REDIS_PREFIX").unwrap_or_default();
-                PhpRedis::connect(&url, prefix).await
-            });
+            app.queue().extend("php-redis", |_, _| connect_php_redis());
+        })
+        .with_commands(|commands, _| {
+            commands.add::<ReplayRejected>();
         })
         .run()
 }

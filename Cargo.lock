@@ -1634,6 +1634,7 @@ name = "laravel-php-queue"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "clap",
  "inventory",
  "laravel-php-queue-derive",
  "laravel-rust",

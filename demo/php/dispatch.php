@@ -91,6 +91,11 @@ final class DatosBinarios implements ShouldQueue
     public function __construct(public string $bytes) {}
 }
 
+final class ReprocesarMiniatura implements ShouldQueue
+{
+    public function __construct(public int $imagen) {}
+}
+
 final class RestaurarColeccion implements ShouldQueue
 {
     use \Illuminate\Queue\SerializesModels;
@@ -237,6 +242,11 @@ $connection->statement('CREATE TABLE IF NOT EXISTS pedidos (id INTEGER PRIMARY K
 $connection->table('pedidos')->insertOrIgnore(['id' => 42, 'estado' => 'original']);
 $connection->statement('CREATE TABLE IF NOT EXISTS lineas (id INTEGER PRIMARY KEY, pedido_id INTEGER NOT NULL, nombre TEXT NOT NULL)');
 $connection->table('lineas')->insertOrIgnore(['id' => 1, 'pedido_id' => 42, 'nombre' => 'original']);
+if (($argv[1] ?? null) === 'replay') {
+    $connection->statement('CREATE TABLE demo_replay_effects (uuid TEXT PRIMARY KEY, imagen INTEGER NOT NULL)');
+    $dispatcher->dispatch(new ReprocesarMiniatura(42));
+    exit;
+}
 if (($argv[1] ?? null) === 'eloquent-collection') {
     \Illuminate\Database\Eloquent\Relations\Relation::morphMap(['pedido' => Pedido::class]);
     \Illuminate\Contracts\Database\ModelIdentifier::useMorphMap();
