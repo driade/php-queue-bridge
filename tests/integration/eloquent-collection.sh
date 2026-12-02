@@ -2,9 +2,12 @@
 "${cli[@]}" lpop "$key:notify" >/dev/null
 php tests/integration/php/dispatch.php eloquent-collection
 "${cli[@]}" lindex "$key" 0 | php -r '
+    require getenv("DEMO_PHP_AUTOLOAD");
+    $expectedClass = method_exists(\Illuminate\Contracts\Database\ModelIdentifier::class, "useMorphMap")
+        ? "pedido" : "App\\Jobs\\Pedido";
     $job = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
     $command = $job["data"]["command"];
-    if (!str_contains($command, serialize("class").serialize("pedido")) || !str_contains($command, "lineas.pedido")) {
+    if (!str_contains($command, serialize("class").serialize($expectedClass)) || !str_contains($command, "lineas.pedido")) {
         fwrite(STDERR, "Unexpected Eloquent payload: ".$command.PHP_EOL);
         exit(1);
     }

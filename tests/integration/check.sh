@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 case "${DEMO_LARAVEL_VERSION:-13}" in
-    12) php_dir=tests/integration/php/v12 ;;
+    10|11|12) php_dir="tests/integration/php/v${DEMO_LARAVEL_VERSION}" ;;
     13) php_dir=tests/integration/php ;;
     *) echo "Unsupported DEMO_LARAVEL_VERSION: $DEMO_LARAVEL_VERSION" >&2; exit 2 ;;
 esac

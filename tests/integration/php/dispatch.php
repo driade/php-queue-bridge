@@ -265,7 +265,9 @@ if (($argv[1] ?? null) === 'replay') {
 }
 if (($argv[1] ?? null) === 'eloquent-collection') {
     \Illuminate\Database\Eloquent\Relations\Relation::morphMap(['pedido' => Pedido::class]);
-    \Illuminate\Contracts\Database\ModelIdentifier::useMorphMap();
+    if (method_exists(\Illuminate\Contracts\Database\ModelIdentifier::class, 'useMorphMap')) {
+        \Illuminate\Contracts\Database\ModelIdentifier::useMorphMap();
+    }
     $connection->table('pedidos')->insert([
         ['id' => 43, 'estado' => 'anterior-43'],
         ['id' => 44, 'estado' => 'eliminado'],

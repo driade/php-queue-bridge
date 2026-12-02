@@ -29,18 +29,22 @@ To run one case, use `bash tests/integration/check.sh <case>`.
 | `consumer` | Builds a separate Laravel Rust application that consumes a PHP job and replays a rejected message with its own command. |
 
 The [GitHub Actions workflow](../../.github/workflows/integration.yml) runs
-all 14 cases for both PHP producer versions on pushes and pull requests.
+all 14 cases for all four PHP producer versions on pushes and pull requests.
 It uses PHP 8.4, the December 1, 2026 Rust nightly, and a separate Composer
 lockfile per Laravel PHP version. The local script defaults to Laravel 13.
 
 | PHP producer | Verified Illuminate version | Command |
 |---|---|---|
+| Laravel 10 | 10.49.0 | `DEMO_LARAVEL_VERSION=10 bash tests/integration/check.sh` |
+| Laravel 11 | 11.51.0 | `DEMO_LARAVEL_VERSION=11 bash tests/integration/check.sh` |
 | Laravel 12 | 12.75.0 | `DEMO_LARAVEL_VERSION=12 bash tests/integration/check.sh` |
 | Laravel 13 | 13.45.0 | `DEMO_LARAVEL_VERSION=13 bash tests/integration/check.sh` |
 
 ## Verify the distributable crates
 
 ```sh
+DEMO_CONSUMER_PACKAGE=1 DEMO_LARAVEL_VERSION=10 bash tests/integration/check.sh consumer
+DEMO_CONSUMER_PACKAGE=1 DEMO_LARAVEL_VERSION=11 bash tests/integration/check.sh consumer
 DEMO_CONSUMER_PACKAGE=1 DEMO_LARAVEL_VERSION=12 bash tests/integration/check.sh consumer
 DEMO_CONSUMER_PACKAGE=1 DEMO_LARAVEL_VERSION=13 bash tests/integration/check.sh consumer
 ```
@@ -48,7 +52,7 @@ DEMO_CONSUMER_PACKAGE=1 DEMO_LARAVEL_VERSION=13 bash tests/integration/check.sh 
 Cargo builds and verifies the two `.crate` archives in `target/package/`.
 The consumer resolves both versions from the extracted archives through
 a temporary `[patch.crates-io]` configuration. It then verifies job
-consumption and replay against Redis. CI runs this check on both Laravel
+consumption and replay against Redis. CI runs this check on all four Laravel
 PHP versions.
 
 To enable blocking reads in an application, construct the driver with

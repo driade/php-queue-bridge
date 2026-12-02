@@ -2,3 +2,6 @@
 /tests/integration/php/vendor/
 /storage/
 /tests/integration/php/v12/vendor/
+
+/tests/integration/php/v10/vendor/
+/tests/integration/php/v11/vendor/
