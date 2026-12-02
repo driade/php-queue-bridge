@@ -81,6 +81,12 @@ use Illuminate\Queue\RedisQueue;
 use Illuminate\Redis\RedisManager;
 use Illuminate\Support\Facades\Facade;
 
+final class BlockingProbe implements ShouldQueue
+{
+    use \Illuminate\Bus\Queueable;
+    public function __construct(public string $label) {}
+}
+
 final class DatosHeredados implements ShouldQueue
 {
     public function __construct(public FormatoHeredado $datos) {}
@@ -172,6 +178,16 @@ $redis = new RedisManager($app, 'predis', [
 $queue = new RedisQueue($redis, 'miniaturas');
 $queue->setContainer($app);
 $dispatcher = new Dispatcher($app, fn () => $queue);
+if (($argv[1] ?? null) === 'blocking-priority') {
+    $dispatcher->dispatch((new BlockingProbe('low'))->onQueue('low'));
+    $dispatcher->dispatch((new BlockingProbe('high'))->onQueue('high'));
+    exit;
+}
+if (($argv[1] ?? null) === 'blocking-delayed') {
+    $dispatcher->dispatch((new BlockingProbe('delayed'))->onQueue('high')->delay(2));
+    exit;
+}
+
 if (($argv[1] ?? null) === 'schema-v1') {
     require __DIR__.'/EsquemaMiniatura-v1.php';
     $dispatcher->dispatch(new EsquemaMiniatura(41));

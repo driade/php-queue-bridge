@@ -420,7 +420,35 @@ impl ReprocesarMiniatura {
 async fn connect_php_redis() -> laravel::Result<PhpRedis> {
     let url = std::env::var("PHP_REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6379".into());
     let prefix = std::env::var("PHP_REDIS_PREFIX").unwrap_or_default();
-    PhpRedis::connect(&url, prefix).await
+    let driver = PhpRedis::connect(&url, prefix).await?;
+    Ok(
+        match std::env::var("DEMO_BLOCK_FOR")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+        {
+            Some(seconds) => driver.with_block_for(std::time::Duration::from_secs(seconds)),
+            None => driver,
+        },
+    )
+}
+
+#[derive(clap::Parser)]
+#[command(name = "php-queue:empty-reserve")]
+struct EmptyReserve;
+
+#[laravel::console::command]
+impl EmptyReserve {
+    async fn handle(self) -> laravel::Result<()> {
+        use laravel::queue::Driver;
+        let driver = connect_php_redis()
+            .await?
+            .with_block_for(std::time::Duration::from_secs(2));
+        let start = std::time::Instant::now();
+        assert!(driver.reserve(&["empty-probe".into()]).await?.is_none());
+        assert!(start.elapsed() >= std::time::Duration::from_secs(2));
+        println!("Empty reservation completed without a response timeout");
+        Ok(())
+    }
 }
 
 #[derive(clap::Parser)]
@@ -449,6 +477,24 @@ impl ReplayRejected {
     }
 }
 
+#[derive(laravel::queue::Queueable, FromPhpJob)]
+#[php_job(class = r"App\Jobs\BlockingProbe")]
+struct BlockingProbe {
+    label: String,
+}
+
+#[job]
+impl BlockingProbe {
+    async fn handle(self, attempt: &Attempt) {
+        println!(
+            "blocking probe {} {} {}",
+            self.label,
+            attempt.queue(),
+            attempt.id()
+        );
+    }
+}
+
 fn main() -> ExitCode {
     laravel::Application::configure()
         .with_config(|config, env| {
@@ -471,6 +517,7 @@ fn main() -> ExitCode {
         })
         .with_commands(|commands, _| {
             commands.add::<ReplayRejected>();
+            commands.add::<EmptyReserve>();
         })
         .run()
 }

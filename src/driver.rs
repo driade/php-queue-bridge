@@ -1,11 +1,15 @@
 use std::io;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use laravel::queue::{Driver, Failed, JobId, Reservation, ReservedJob};
+use laravel::queue::{Driver, Failed, JobId, QueueSizes, Reservation, ReservedJob};
 use redis::{Script, aio::MultiplexedConnection};
 use serde_json::Value;
 
 pub struct PhpRedis {
+    client: redis::Client,
+    blocking: Mutex<Option<MultiplexedConnection>>,
+    block_for: Option<Duration>,
     redis: MultiplexedConnection,
     prefix: String,
 }
@@ -28,38 +32,56 @@ for i = 3, 4 do
         redis.call('RPUSH', KEYS[2], 1)
     end
 end
-local job = redis.call('LINDEX', KEYS[1], 0)
-if not job then return nil end
-local ok, payload = pcall(cjson.decode, job)
-if not ok or type(payload) ~= 'table' or type(payload.attempts) ~= 'number'
-    or payload.attempts ~= payload.attempts or payload.attempts < 0
-    or payload.attempts >= 4294967295 or payload.attempts % 1 ~= 0 then
-    redis.call('RPUSH', KEYS[5], job)
-    redis.call('LPOP', KEYS[1])
-    redis.call('LPOP', KEYS[2])
-    return {0, ''}
-end
-payload.attempts = payload.attempts + 1
-local encoded, reserved = pcall(cjson.encode, payload)
-if not encoded then
-    redis.call('RPUSH', KEYS[5], job)
-    redis.call('LPOP', KEYS[1])
-    redis.call('LPOP', KEYS[2])
-    return {0, ''}
-end
--- Keep another delivery of the same job pending while its owner is active.
+local pending_count = redis.call('LLEN', KEYS[1])
+if pending_count == 0 then return nil end
+-- shortcut: scans active payloads to include PHP-owned reservations; revisit for large active sets.
+local active_ids = {}
 for _, active in ipairs(redis.call('ZRANGE', KEYS[4], 0, -1)) do
     local valid, other = pcall(cjson.decode, active)
-    if valid and payload.uuid and other.uuid == payload.uuid then
-        return {2, ''}
+    if valid and type(other) == 'table' and type(other.uuid) == 'string' then
+        active_ids[other.uuid] = true
     end
 end
-payload.__php_queue_bridge_reservation = ARGV[3]
-reserved = cjson.encode(payload)
-redis.call('ZADD', KEYS[4], ARGV[2], reserved)
-redis.call('LPOP', KEYS[1])
-redis.call('LPOP', KEYS[2])
-return {1, reserved}
+for candidate = 1, pending_count do
+    local job = redis.call('LINDEX', KEYS[1], 0)
+    if not job then return nil end
+    local ok, payload = pcall(cjson.decode, job)
+    if not ok or type(payload) ~= 'table' or type(payload.attempts) ~= 'number'
+    or payload.attempts ~= payload.attempts or payload.attempts < 0
+    or payload.attempts >= 4294967295 or payload.attempts % 1 ~= 0 then
+        redis.call('RPUSH', KEYS[5], job)
+        redis.call('LPOP', KEYS[1])
+        redis.call('LPOP', KEYS[2])
+        return {0, ''}
+    end
+    payload.attempts = payload.attempts + 1
+    local encoded, reserved = pcall(cjson.encode, payload)
+    if not encoded then
+        redis.call('RPUSH', KEYS[5], job)
+        redis.call('LPOP', KEYS[1])
+        redis.call('LPOP', KEYS[2])
+        return {0, ''}
+    end
+    if active_ids[payload.uuid] then
+        redis.call('LPOP', KEYS[1])
+        redis.call('RPUSH', KEYS[1], job)
+    else
+        payload.__php_queue_bridge_reservation = ARGV[3]
+        reserved = cjson.encode(payload)
+        redis.call('ZADD', KEYS[4], ARGV[2], reserved)
+        redis.call('LPOP', KEYS[1])
+        redis.call('LPOP', KEYS[2])
+        return {1, reserved}
+    end
+end
+return {2, ''}
+"#;
+
+const RESTORE_NOTIFICATION: &str = r#"
+if redis.call('LLEN', KEYS[1]) > redis.call('LLEN', KEYS[2]) then
+    return redis.call('LPUSH', KEYS[2], ARGV[1])
+end
+return 0
 "#;
 
 const SETTLE: &str = r#"
@@ -89,6 +111,24 @@ redis.call('LREM', KEYS[1], 1, ARGV[2])
 return 1
 "#;
 
+static RESERVE_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(RESERVE));
+static RESTORE_NOTIFICATION_SCRIPT: LazyLock<Script> =
+    LazyLock::new(|| Script::new(RESTORE_NOTIFICATION));
+static SETTLE_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(SETTLE));
+static REPLAY_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(REPLAY_REJECTED));
+
+static SIZES_SCRIPT: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r#"
+return {
+    redis.call('LLEN', KEYS[1]),
+    redis.call('ZCARD', KEYS[2]),
+    redis.call('ZCARD', KEYS[3])
+}
+"#,
+    )
+});
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -102,15 +142,75 @@ fn error(message: impl ToString) -> laravel::Error {
 
 impl PhpRedis {
     pub async fn connect(url: &str, prefix: impl Into<String>) -> laravel::Result<Self> {
-        let redis = redis::Client::open(url)
-            .map_err(error)?
+        let client = redis::Client::open(url).map_err(error)?;
+        let redis = client
             .get_multiplexed_async_connection()
             .await
             .map_err(error)?;
         Ok(Self {
+            client,
+            blocking: Mutex::new(None),
+            block_for: None,
             redis,
             prefix: prefix.into(),
         })
+    }
+
+    /// Wait up to this duration for a notification after checking every queue.
+    /// A zero duration disables blocking. Delayed jobs are checked again after the wait.
+    pub fn with_block_for(mut self, duration: Duration) -> Self {
+        self.block_for = (!duration.is_zero()).then_some(duration);
+        self
+    }
+
+    async fn wait(&self, queues: &[String], duration: Duration) -> laravel::Result<()> {
+        let taken = self
+            .blocking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        let mut blocking = match taken {
+            Some(connection) => connection,
+            None => self
+                .client
+                .get_multiplexed_async_connection()
+                .await
+                .map_err(error)?,
+        };
+        let response_timeout = duration.saturating_add(Duration::from_secs(5));
+        blocking.set_response_timeout(response_timeout);
+        let notify: Vec<String> = queues
+            .iter()
+            .map(|queue| format!("{}queues:{queue}:notify", self.prefix))
+            .collect();
+        let notified: Option<(String, Vec<u8>)> = tokio::time::timeout(
+            response_timeout,
+            redis::cmd("BLPOP")
+                .arg(notify)
+                .arg(duration.as_secs_f64())
+                .query_async(&mut blocking),
+        )
+        .await
+        .map_err(error)?
+        .map_err(error)?;
+        *self
+            .blocking
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(blocking);
+        if let Some((key, token)) = notified {
+            // Another worker may have reserved the last job after BLPOP consumed its token.
+            let ready = key
+                .strip_suffix(":notify")
+                .ok_or_else(|| error("invalid notification key"))?;
+            let _: usize = RESTORE_NOTIFICATION_SCRIPT
+                .key(ready)
+                .key(&key)
+                .arg(token)
+                .invoke_async(&mut self.redis.clone())
+                .await
+                .map_err(error)?;
+        }
+        Ok(())
     }
 
     /// Requeue a rejected message after the running application's schema can read it.
@@ -151,7 +251,7 @@ impl PhpRedis {
         }
         super::translate(&payload, now()).map_err(error)?;
 
-        Script::new(REPLAY_REJECTED)
+        REPLAY_SCRIPT
             .key(rejected)
             .key(&key)
             .key(format!("{key}:notify"))
@@ -174,13 +274,46 @@ impl Driver for PhpRedis {
         Err(error("clear is unsupported on the Laravel PHP connection"))
     }
 
+    async fn sizes(&self, queue: &str) -> laravel::Result<Option<QueueSizes>> {
+        let key = format!("{}queues:{queue}", self.prefix);
+        let (pending, delayed, reserved): (u64, u64, u64) = SIZES_SCRIPT
+            .key(&key)
+            .key(format!("{key}:delayed"))
+            .key(format!("{key}:reserved"))
+            .invoke_async(&mut self.redis.clone())
+            .await
+            .map_err(error)?;
+        Ok(Some(QueueSizes {
+            pending,
+            delayed,
+            reserved,
+            ..QueueSizes::default()
+        }))
+    }
+
     async fn reserve(&self, queues: &[String]) -> laravel::Result<Option<Self::Job>> {
+        if queues.is_empty() {
+            return Ok(None);
+        }
+        if let Some(job) = self.take(queues).await? {
+            return Ok(Some(job));
+        }
+        if let Some(duration) = self.block_for {
+            self.wait(queues, duration).await?;
+            return self.take(queues).await;
+        }
+        Ok(None)
+    }
+}
+
+impl PhpRedis {
+    async fn take(&self, queues: &[String]) -> laravel::Result<Option<PhpReservation>> {
         let mut redis = self.redis.clone();
         for queue in queues {
             let key = format!("{}queues:{queue}", self.prefix);
             loop {
                 let time = now();
-                let raw: Option<(u8, Vec<u8>)> = Script::new(RESERVE)
+                let raw: Option<(u8, Vec<u8>)> = RESERVE_SCRIPT
                     .key(&key)
                     .key(format!("{key}:notify"))
                     .key(format!("{key}:delayed"))
@@ -241,7 +374,7 @@ impl PhpReservation {
         destination: &str,
         at: i64,
     ) -> laravel::Result<Reservation> {
-        let changed: bool = Script::new(SETTLE)
+        let changed: bool = SETTLE_SCRIPT
             .key(format!("{}:reserved", self.key))
             .key(format!("{}:{destination}", self.key))
             .arg(&self.raw)

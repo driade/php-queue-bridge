@@ -28,8 +28,10 @@ php -r '
 
 php -r 'echo rtrim(file_get_contents($argv[1]), "\r\n");' "$tmp/job.json" | "${cli[@]}" -x rpush "$key" >/dev/null
 "${cli[@]}" rpush "$key:notify" 1 >/dev/null
+php tests/integration/php/dispatch.php schema-v1
 "$worker" queue:work php --max-time=5 --stop-when-empty >"$tmp/second-worker.log" 2>&1
 cat "$tmp/second-worker.log"
+grep -Fxq 'esquema 41 calidad estándar' "$tmp/second-worker.log"
 if grep -Fq 'handler Rust recibió' "$tmp/second-worker.log"; then exit 1; fi
 [[ $("${cli[@]}" llen "$key") == 1 ]]
 [[ $("${cli[@]}" zcard "$key:reserved") == 1 ]]

@@ -12,7 +12,7 @@ export DEMO_PHP_AUTOLOAD="$PWD/$php_dir/vendor/autoload.php"
 if [[ $# == 0 ]]; then
     composer --working-dir="$php_dir" install --no-interaction
     cargo "+${DEMO_RUST_TOOLCHAIN:-nightly}" build --locked --example integration-worker
-    for test in translation expired delayed missing roundtrip wire legacy schema eloquent-collection concurrent replay consumer reservations; do
+    for test in translation expired delayed missing roundtrip wire legacy schema eloquent-collection concurrent replay consumer reservations blocking; do
         printf '\n--- %s ---\n' "$test"
         bash tests/integration/check.sh "$test" --built
     done
@@ -20,7 +20,7 @@ if [[ $# == 0 ]]; then
 fi
 
 case "$1" in
-    translation|expired|delayed|missing|roundtrip|wire|legacy|schema|eloquent-collection|concurrent|replay|consumer|reservations) test=$1 ;;
+    translation|expired|delayed|missing|roundtrip|wire|legacy|schema|eloquent-collection|concurrent|replay|consumer|reservations|blocking) test=$1 ;;
     *) echo "Unknown integration case: $1" >&2; exit 2 ;;
 esac
 
@@ -37,6 +37,10 @@ cleanup() {
     if [[ -n ${first_worker_pid:-} ]]; then
         kill "$first_worker_pid" 2>/dev/null || true
         wait "$first_worker_pid" 2>/dev/null || true
+    fi
+    if [[ -n ${second_worker_pid:-} ]]; then
+        kill "$second_worker_pid" 2>/dev/null || true
+        wait "$second_worker_pid" 2>/dev/null || true
     fi
     kill "$redis_pid" 2>/dev/null || true
     wait "$redis_pid" 2>/dev/null || true

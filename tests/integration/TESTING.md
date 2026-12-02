@@ -24,11 +24,12 @@ To run one case, use `bash tests/integration/check.sh <case>`.
 | `eloquent-collection` | Restores a collection in dispatch order, skips a deleted model, and loads a nested relation from a reference using a `morphMap` alias. |
 | `concurrent` | Runs two Rust workers on the same queue. The second processes a different job while the first job retains its reservation. |
 | `replay` | Requeues a rejected message after a schema correction and verifies the example handler's persisted effect after duplicate delivery. |
-| `reservations` | Rejects an expired owner and retains duplicate deliveries independently through retries. Requires Python 3. |
+| `blocking` | Checks an empty reserve beyond the client timeout, PHP wakeups, acknowledgements during another wait, SIGTERM, queue priority, delayed migration and competing workers. |
+| `reservations` | Rejects an expired owner, retains duplicate deliveries through retries, checks counts and prevents orphan notifications during a competing reservation. Requires Python 3. |
 | `consumer` | Builds a separate Laravel Rust application that consumes a PHP job and replays a rejected message with its own command. |
 
 The [GitHub Actions workflow](../../.github/workflows/integration.yml) runs
-all 12 cases for both PHP producer versions on pushes and pull requests.
+all 14 cases for both PHP producer versions on pushes and pull requests.
 It uses PHP 8.4, the December 1, 2026 Rust nightly, and a separate Composer
 lockfile per Laravel PHP version. The local script defaults to Laravel 13.
 
@@ -49,3 +50,24 @@ The consumer resolves both versions from the extracted archives through
 a temporary `[patch.crates-io]` configuration. It then verifies job
 consumption and replay against Redis. CI runs this check on both Laravel
 PHP versions.
+
+To enable blocking reads in an application, construct the driver with
+`PhpRedis::connect(...).await?.with_block_for(Duration::from_secs(5))`.
+The zero/default setting polls. Delayed jobs are checked again after the
+finite wait expires. The dedicated waiting connection is discarded when
+its reserve future is cancelled.
+
+## Reservation lookup cost
+
+To avoid running the same UUID concurrently, reservation scans the active
+Redis payloads, including reservations created by PHP workers. The cost is
+linear in the active set and payload size. An empty ready queue skips this
+scan. Large active sets can block other Redis commands during the Lua script.
+
+A local macOS check with 1 KiB command bodies, five script executions per
+case, measured median Redis execution times of 0.427 ms (100 active),
+3.938 ms (1,000), and 40.087 ms (10,000). Ranges were 0.421–0.476,
+3.830–4.067, and 38.597–42.176 ms respectively. Empty-queue medians stayed
+at 0.016–0.018 ms. Each successful reservation was checked and removed;
+all original active reservations remained. These are isolated script costs,
+not end-to-end worker throughput or a production capacity guarantee.

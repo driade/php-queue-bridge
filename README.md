@@ -43,8 +43,8 @@ php-queue-bridge = { path = "../php-queue-bridge" }
    }
    ```
 
-3. Dispatch the job from PHP to a dedicated Redis queue and run your
-   application's `queue:work` with the configured connection. To start
+3. Route the jobs you want Rust to process to a separate Redis queue.
+   Run your application's `queue:work` with the configured connection. To start
    the included worker, set `PHP_REDIS_URL` and, if needed,
    `PHP_REDIS_PREFIX`, then run:
 
@@ -60,6 +60,8 @@ its mapping.
 
 ## Not yet supported
 
+- An indexed lookup for active reservations: reserving a job currently scans
+  the active payloads, so large active sets increase Redis script time.
 - Queue backends other than Redis, Redis Cluster routing, and publishing
   or clearing PHP queues through this driver.
 - Encrypted jobs, PHP closures, chains, batches, PHP middleware,

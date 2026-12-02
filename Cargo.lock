@@ -1630,30 +1630,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "php-queue-bridge"
-version = "0.0.1"
-dependencies = [
- "base64 0.22.1",
- "clap",
- "inventory",
- "php-queue-bridge-derive",
- "laravel-rust",
- "redis",
- "serde",
- "serde_json",
- "speedyspec-php-serialize",
-]
-
-[[package]]
-name = "php-queue-bridge-derive"
-version = "0.0.1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "laravel-rust"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2543,6 +2519,31 @@ name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
+
+[[package]]
+name = "php-queue-bridge"
+version = "0.0.1"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "inventory",
+ "laravel-rust",
+ "php-queue-bridge-derive",
+ "redis",
+ "serde",
+ "serde_json",
+ "speedyspec-php-serialize",
+ "tokio",
+]
+
+[[package]]
+name = "php-queue-bridge-derive"
+version = "0.0.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "pin-project-lite"
