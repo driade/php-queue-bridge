@@ -1,17 +1,23 @@
 [package]
-name = "laravel-php-queue"
-version = "0.1.0"
+name = "php-queue-bridge"
+version = "0.0.1"
 edition = "2024"
+license = "MIT"
+repository = "https://github.com/driade/php-queue-bridge"
 description = "Consume Laravel PHP Redis jobs in Laravel Rust"
-include = ["/src/**", "/examples/**", "/Cargo.toml", "/README.md"]
+include = ["/src/**", "/examples/**", "/Cargo.toml", "/LICENSE", "/README.md"]
 
 [workspace]
 members = ["derive"]
 resolver = "3"
 
+[[example]]
+name = "integration-worker"
+path = "tests/integration/worker.rs"
+
 [dependencies]
 laravel = { package = "laravel-rust", version = "=0.1.4", default-features = false }
-laravel-php-queue-derive = { version = "=0.1.0", path = "derive" }
+php-queue-bridge-derive = { version = "=0.0.1", path = "derive" }
 inventory = "0.3"
 base64 = "0.22"
 redis = { version = "1", features = ["tokio-comp", "script"] }

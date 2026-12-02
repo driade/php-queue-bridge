@@ -1,4 +1,4 @@
 /target/
-/demo/php/vendor/
+/tests/integration/php/vendor/
 /storage/
-/demo/php/v12/vendor/
+/tests/integration/php/v12/vendor/

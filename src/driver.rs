@@ -31,14 +31,31 @@ end
 local job = redis.call('LINDEX', KEYS[1], 0)
 if not job then return nil end
 local ok, payload = pcall(cjson.decode, job)
-if not ok or type(payload) ~= 'table' or type(payload.attempts) ~= 'number' then
+if not ok or type(payload) ~= 'table' or type(payload.attempts) ~= 'number'
+    or payload.attempts ~= payload.attempts or payload.attempts < 0
+    or payload.attempts >= 4294967295 or payload.attempts % 1 ~= 0 then
     redis.call('RPUSH', KEYS[5], job)
     redis.call('LPOP', KEYS[1])
     redis.call('LPOP', KEYS[2])
     return {0, ''}
 end
 payload.attempts = payload.attempts + 1
-local reserved = cjson.encode(payload)
+local encoded, reserved = pcall(cjson.encode, payload)
+if not encoded then
+    redis.call('RPUSH', KEYS[5], job)
+    redis.call('LPOP', KEYS[1])
+    redis.call('LPOP', KEYS[2])
+    return {0, ''}
+end
+-- Keep another delivery of the same job pending while its owner is active.
+for _, active in ipairs(redis.call('ZRANGE', KEYS[4], 0, -1)) do
+    local valid, other = pcall(cjson.decode, active)
+    if valid and payload.uuid and other.uuid == payload.uuid then
+        return {2, ''}
+    end
+end
+payload.__php_queue_bridge_reservation = ARGV[3]
+reserved = cjson.encode(payload)
 redis.call('ZADD', KEYS[4], ARGV[2], reserved)
 redis.call('LPOP', KEYS[1])
 redis.call('LPOP', KEYS[2])
@@ -171,10 +188,14 @@ impl Driver for PhpRedis {
                     .key(format!("{key}:rust-rejected"))
                     .arg(time)
                     .arg(time + laravel::queue::LEASE.as_secs() as i64)
+                    .arg(laravel::str::uuid7().to_string())
                     .invoke_async(&mut redis)
                     .await
                     .map_err(error)?;
                 let Some((status, raw)) = raw else { break };
+                if status == 2 {
+                    break;
+                }
                 if status == 0 {
                     eprintln!("Rejected malformed Laravel PHP payload from {queue}");
                     continue;

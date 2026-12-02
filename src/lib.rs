@@ -1,10 +1,10 @@
-extern crate self as laravel_php_queue;
+extern crate self as php_queue_bridge;
 
 #[doc(hidden)]
 pub use inventory as __inventory;
 #[doc(hidden)]
 pub use laravel::queue::Job as __Job;
-pub use laravel_php_queue_derive::{FromPhpJob, FromPhpValue};
+pub use php_queue_bridge_derive::{FromPhpJob, FromPhpValue};
 pub use serde_json::Value as JsonValue;
 pub use speedyspec_php_serialize::PhpValue;
 

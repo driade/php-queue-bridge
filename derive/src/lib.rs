@@ -219,7 +219,7 @@ fn expand(input: DeriveInput, job: bool) -> syn::Result<proc_macro2::TokenStream
             }
             let relations = format_ident!("__php_relations_{}", ident);
             decode.push(quote! {
-                let #relations = ::laravel_php_queue::__take_relations(&mut stored, #rust)?;
+                let #relations = ::php_queue_bridge::__take_relations(&mut stored, #rust)?;
             });
             loaders.push(quote! {
                 if !#relations.is_empty() {
@@ -235,7 +235,7 @@ fn expand(input: DeriveInput, job: bool) -> syn::Result<proc_macro2::TokenStream
                     None => quote! { None },
                 };
                 quote! {
-                    |value| ::laravel_php_queue::__model_key(
+                    |value| ::php_queue_bridge::__model_key(
                         value, #model, &[#(#model_aliases),*], #connection,
                         <#model_type as ::laravel::model::Model>::META.connection,
                         #collection, #load,
@@ -243,7 +243,7 @@ fn expand(input: DeriveInput, job: bool) -> syn::Result<proc_macro2::TokenStream
                 }
             }
             (None, None, Some(path)) => quote! { #path },
-            (None, None, None) => quote! { <#ty as ::laravel_php_queue::FromPhpValue>::convert },
+            (None, None, None) => quote! { <#ty as ::php_queue_bridge::FromPhpValue>::convert },
             _ => {
                 return Err(syn::Error::new_spanned(
                     ident,
@@ -252,7 +252,7 @@ fn expand(input: DeriveInput, job: bool) -> syn::Result<proc_macro2::TokenStream
             }
         };
         mappings.push(
-            quote! { ::laravel_php_queue::Field { php: #php, aliases: &[#(#aliases),*], rust: #rust, convert: #convert } },
+            quote! { ::php_queue_bridge::Field { php: #php, aliases: &[#(#aliases),*], rust: #rust, convert: #convert } },
         );
     }
     let schema = quote! { &[#(#mappings),*] };
@@ -264,13 +264,13 @@ fn expand(input: DeriveInput, job: bool) -> syn::Result<proc_macro2::TokenStream
 
                 impl ::laravel::queue::Queueable for #name {
                     fn __store(&self, rows: &mut ::laravel::queue::__queueable::ModelRows)
-                        -> ::laravel::Result<::laravel_php_queue::JsonValue>
+                        -> ::laravel::Result<::php_queue_bridge::JsonValue>
                     {
                         let fields = PhpQueueFields { #(#names: self.#names.clone()),* };
                         ::laravel::queue::Queueable::__store(&fields, rows)
                     }
 
-                    fn __assemble(stored: ::laravel_php_queue::JsonValue, rows: &::laravel::queue::__queueable::ModelRows)
+                    fn __assemble(stored: ::php_queue_bridge::JsonValue, rows: &::laravel::queue::__queueable::ModelRows)
                         -> ::laravel::Result<Self>
                     {
                         let PhpQueueFields { #(#names),* } =
@@ -278,7 +278,7 @@ fn expand(input: DeriveInput, job: bool) -> syn::Result<proc_macro2::TokenStream
                         Ok(Self { #(#names),* })
                     }
 
-                    async fn __restore(mut stored: ::laravel_php_queue::JsonValue) -> ::laravel::Result<Self> {
+                    async fn __restore(mut stored: ::php_queue_bridge::JsonValue) -> ::laravel::Result<Self> {
                         #(#decode)*
                         let PhpQueueFields { #(#names),* } =
                             <PhpQueueFields as ::laravel::queue::Queueable>::__restore(stored).await?;
@@ -291,19 +291,19 @@ fn expand(input: DeriveInput, job: bool) -> syn::Result<proc_macro2::TokenStream
         });
         Ok(quote! {
             #queueable
-            ::laravel_php_queue::__inventory::submit! {
-                ::laravel_php_queue::Mapping {
+            ::php_queue_bridge::__inventory::submit! {
+                ::php_queue_bridge::Mapping {
                     class: #class,
-                    job: <#name as ::laravel_php_queue::__Job>::NAME,
+                    job: <#name as ::php_queue_bridge::__Job>::NAME,
                     fields: #schema,
                 }
             }
         })
     } else {
         Ok(quote! {
-            impl ::laravel_php_queue::FromPhpValue for #name {
-                fn convert(value: &::laravel_php_queue::PhpValue) -> Result<::laravel_php_queue::JsonValue, String> {
-                    ::laravel_php_queue::__object(value, #class, #schema)
+            impl ::php_queue_bridge::FromPhpValue for #name {
+                fn convert(value: &::php_queue_bridge::PhpValue) -> Result<::php_queue_bridge::JsonValue, String> {
+                    ::php_queue_bridge::__object(value, #class, #schema)
                 }
             }
         })

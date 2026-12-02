@@ -18,16 +18,21 @@ php -r '
 ' <"$tmp/job.json" | "${cli[@]}" -x lpush "$key" >/dev/null
 "${cli[@]}" rpush "$key:notify" 1 1 1 1 >/dev/null
 
-php demo/php/dispatch.php cycle >/dev/null
+php tests/integration/php/dispatch.php cycle >/dev/null
 
-target/debug/examples/worker queue:work php --sleep=1 --max-time=15 --stop-when-empty 2>&1 | tee "$tmp/worker.log"
+for invalid in '{"attempts":1e309}' '{"attempts":-1}' '{"attempts":0.5}' '{"attempts":4294967295}'; do
+    "${cli[@]}" rpush "$key" "$invalid" >/dev/null
+    "${cli[@]}" rpush "$key:notify" 1 >/dev/null
+done
+
+target/debug/examples/integration-worker queue:work php --sleep=1 --max-time=15 --stop-when-empty 2>&1 | tee "$tmp/worker.log"
 grep -Fq "handler Rust recibió 42 $uuid intento 1" "$tmp/worker.log"
 grep -Fq "handler Rust recibió 42 $uuid intento 2" "$tmp/worker.log"
 grep -q 'miniatura 42 completada' "$tmp/worker.log"
 [[ $("${cli[@]}" llen "$key") == 0 ]]
 [[ $("${cli[@]}" zcard "$key:reserved") == 0 ]]
 [[ $("${cli[@]}" zcard "$key:delayed") == 0 ]]
-[[ $("${cli[@]}" llen "$key:rust-rejected") == 5 ]]
+[[ $("${cli[@]}" llen "$key:rust-rejected") == 9 ]]
 [[ $("${cli[@]}" lindex "$key:rust-rejected" 2) == '{malformado' ]]
 [[ $("${cli[@]}" llen "$key:notify") == 0 ]]
 grep -Fq 'unmapped PHP job SinMapeo' "$tmp/worker.log"

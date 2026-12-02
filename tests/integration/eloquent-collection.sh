@@ -1,6 +1,6 @@
 "${cli[@]}" lpop "$key" >/dev/null
 "${cli[@]}" lpop "$key:notify" >/dev/null
-php demo/php/dispatch.php eloquent-collection
+php tests/integration/php/dispatch.php eloquent-collection
 "${cli[@]}" lindex "$key" 0 | php -r '
     $job = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
     $command = $job["data"]["command"];
@@ -9,7 +9,7 @@ php demo/php/dispatch.php eloquent-collection
         exit(1);
     }
 '
-target/debug/examples/worker queue:work php --max-time=15 --stop-when-empty 2>&1 | tee "$tmp/eloquent.log"
+target/debug/examples/integration-worker queue:work php --max-time=15 --stop-when-empty 2>&1 | tee "$tmp/eloquent.log"
 grep -Fxq 'colección Eloquent 43,42; relación anidada posterior-43' "$tmp/eloquent.log"
 [[ $("${cli[@]}" llen "$key") == 0 ]]
 [[ $("${cli[@]}" llen "$key:rust-rejected") == 0 ]]

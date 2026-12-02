@@ -1630,13 +1630,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-php-queue"
-version = "0.1.0"
+name = "php-queue-bridge"
+version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "clap",
  "inventory",
- "laravel-php-queue-derive",
+ "php-queue-bridge-derive",
  "laravel-rust",
  "redis",
  "serde",
@@ -1645,8 +1645,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "laravel-php-queue-derive"
-version = "0.1.0"
+name = "php-queue-bridge-derive"
+version = "0.0.1"
 dependencies = [
  "proc-macro2",
  "quote",

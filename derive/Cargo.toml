@@ -1,9 +1,11 @@
 [package]
-name = "laravel-php-queue-derive"
-version = "0.1.0"
+name = "php-queue-bridge-derive"
+version = "0.0.1"
 edition = "2024"
-description = "Derive macros for converting Laravel PHP jobs in laravel-php-queue"
-include = ["/src/**", "/Cargo.toml"]
+license = "MIT"
+repository = "https://github.com/driade/php-queue-bridge"
+description = "Derive macros for converting Laravel PHP jobs in php-queue-bridge"
+include = ["/src/**", "/Cargo.toml", "/LICENSE"]
 
 [lib]
 proc-macro = true

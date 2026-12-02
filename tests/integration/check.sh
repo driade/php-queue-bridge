@@ -1,32 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 case "${DEMO_LARAVEL_VERSION:-13}" in
-    12) php_dir=demo/php/v12 ;;
-    13) php_dir=demo/php ;;
+    12) php_dir=tests/integration/php/v12 ;;
+    13) php_dir=tests/integration/php ;;
     *) echo "Unsupported DEMO_LARAVEL_VERSION: $DEMO_LARAVEL_VERSION" >&2; exit 2 ;;
 esac
 export DEMO_PHP_AUTOLOAD="$PWD/$php_dir/vendor/autoload.php"
 
 if [[ $# == 0 ]]; then
     composer --working-dir="$php_dir" install --no-interaction
-    cargo "+${DEMO_RUST_TOOLCHAIN:-nightly}" build --locked --example worker
-    for test in translation expired delayed missing roundtrip wire legacy schema eloquent-collection concurrent replay consumer; do
+    cargo "+${DEMO_RUST_TOOLCHAIN:-nightly}" build --locked --example integration-worker
+    for test in translation expired delayed missing roundtrip wire legacy schema eloquent-collection concurrent replay consumer reservations; do
         printf '\n--- %s ---\n' "$test"
-        bash demo/check.sh "$test" --built
+        bash tests/integration/check.sh "$test" --built
     done
     exit 0
 fi
 
 case "$1" in
-    translation|expired|delayed|missing|roundtrip|wire|legacy|schema|eloquent-collection|concurrent|replay|consumer) test=$1 ;;
+    translation|expired|delayed|missing|roundtrip|wire|legacy|schema|eloquent-collection|concurrent|replay|consumer|reservations) test=$1 ;;
     *) echo "Unknown integration case: $1" >&2; exit 2 ;;
 esac
 
 if [[ ${2:-} != --built ]]; then
     composer --working-dir="$php_dir" install --no-interaction
-    cargo "+${DEMO_RUST_TOOLCHAIN:-nightly}" build --locked --example worker
+    cargo "+${DEMO_RUST_TOOLCHAIN:-nightly}" build --locked --example integration-worker
 fi
 
 tmp=$(mktemp -d)
@@ -61,7 +61,7 @@ done
 grep -q 'Ready to accept connections' "$tmp/redis.log"
 
 key="${PHP_REDIS_PREFIX}queues:miniaturas"
-redis_id=$(php demo/php/dispatch.php)
+redis_id=$(php tests/integration/php/dispatch.php)
 [[ -n "$redis_id" && $("${cli[@]}" llen "$key") == 1 ]]
 "${cli[@]}" lindex "$key" 0 >"$tmp/job.json"
 uuid=$("${cli[@]}" lindex "$key" 0 | php -r '
@@ -72,4 +72,4 @@ uuid=$("${cli[@]}" lindex "$key" 0 | php -r '
     echo $job["uuid"];
 ' "$redis_id")
 
-source "demo/$test.sh"
+source "tests/integration/$test.sh"

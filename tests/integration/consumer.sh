@@ -1,6 +1,6 @@
 app="$tmp/consumer"
 mkdir -p "$app"
-cp -R demo/consumer/. "$app/"
+cp -R tests/integration/consumer/. "$app/"
 cp Cargo.lock "$app/Cargo.lock"
 target="$PWD/target"
 toolchain="+${DEMO_RUST_TOOLCHAIN:-nightly}"
@@ -18,13 +18,13 @@ if [[ ${DEMO_CONSUMER_PACKAGE:-0} == 1 ]]; then
         directory="$name-$version"
         archive="$target/package/$directory.crate"
         tar -tzf "$archive" >"$tmp/$name.entries"
-        if grep -Ev "^$directory/(src/[^/]+\.rs|examples/[^/]+\.rs|Cargo\.toml(\.orig)?|Cargo\.lock|README\.md|\.cargo_vcs_info\.json)$" "$tmp/$name.entries"; then
+        if grep -Ev "^$directory/(src/[^/]+\.rs|examples/[^/]+\.rs|Cargo\.toml(\.orig)?|Cargo\.lock|README\.md|LICENSE|\.cargo_vcs_info\.json)$" "$tmp/$name.entries"; then
             echo "Unexpected files in $archive" >&2
             exit 1
         fi
         tar -xzf "$archive" -C "$tmp"
         cargo_patches+=("$name = { path = \"../$directory\" }")
-        if [[ $name == laravel-php-queue ]]; then
+        if [[ $name == php-queue-bridge ]]; then
             php -r '
                 $manifest = $argv[1];
                 $text = file_get_contents($manifest);
@@ -59,14 +59,14 @@ uuid_at_head() {
 
 "${cli[@]}" lpop "$key" >/dev/null
 "${cli[@]}" lpop "$key:notify" >/dev/null
-php demo/php/dispatch.php schema-v1
+php tests/integration/php/dispatch.php schema-v1
 php_uuid=$(uuid_at_head)
 [[ -n "$php_uuid" ]]
 run_consumer queue:work entrada-php --max-time=15 --stop-when-empty 2>&1 | tee "$tmp/consumer.log"
 grep -Fxq "app externa recibió 41 $php_uuid" "$tmp/consumer.log"
 [[ $("${cli[@]}" llen "$key") == 0 ]]
 
-php demo/php/dispatch.php replay
+php tests/integration/php/dispatch.php replay
 replay_uuid=$(uuid_at_head)
 [[ -n "$replay_uuid" ]]
 run_consumer queue:work entrada-php --max-time=15 --stop-when-empty 2>&1 | tee "$tmp/consumer-rejected.log"

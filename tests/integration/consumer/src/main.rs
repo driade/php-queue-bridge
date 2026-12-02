@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use laravel::config::queue::{ConnectionConfig, FailedJobs};
 use laravel::queue::{Attempt, JobId, Queueable, job};
-use laravel_php_queue::{FromPhpJob, FromPhpValue, JsonValue, PhpRedis, PhpValue};
+use php_queue_bridge::{FromPhpJob, FromPhpValue, JsonValue, PhpRedis, PhpValue};
 
 #[derive(Queueable, FromPhpJob)]
 #[php_job(class = r"App\Jobs\EsquemaMiniatura")]

@@ -7,4 +7,4 @@ publish = false
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 laravel = { package = "laravel-rust", version = "=0.1.4", default-features = false }
-laravel-php-queue = { path = "../bridge" }
+php-queue-bridge = { path = "../bridge" }

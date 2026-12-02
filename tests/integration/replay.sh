@@ -1,9 +1,9 @@
-worker=target/debug/examples/worker
+worker=target/debug/examples/integration-worker
 rejected="$key:rust-rejected"
 
 "${cli[@]}" lpop "$key" >/dev/null
 "${cli[@]}" lpop "$key:notify" >/dev/null
-php demo/php/dispatch.php replay
+php tests/integration/php/dispatch.php replay
 replay_uuid=$("${cli[@]}" lindex "$key" 0 | php -r '
     $job = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
     echo $job["uuid"];
